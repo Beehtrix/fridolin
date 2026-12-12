@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -301,19 +302,36 @@ func (h *liveHost) copyToNode(ctx context.Context, s *liveSession, path string) 
 		return "", err
 	}
 	defer f.Close()
-	buf := make([]byte, nodeproto.MaxBrainFileChunk)
-	var there string
-	for part := 0; ; part++ {
-		n, rerr := f.Read(buf)
-		if n == 0 && part > 0 {
-			break
-		}
+	return sendChunksToNode(f, func(part int, data []byte) (string, error) {
 		var out nodeproto.BrainFile
-		p := nodeproto.BrainFileParams{ID: s.nodeSession, Name: filepath.Base(path), Data: buf[:n], Append: part > 0}
+		p := nodeproto.BrainFileParams{ID: s.nodeSession, Name: filepath.Base(path), Data: data, Append: part > 0}
 		if err := h.b.nodes.Call(ctx, s.nodeID, nodeproto.MethodBrainFile, p, &out); err != nil {
 			return "", err
 		}
-		there = out.Path
+		return out.Path, nil
+	})
+}
+
+// sendChunksToNode reads r in parts of nodeproto.MaxBrainFileChunk and hands
+// each to send, which returns where the part landed on the node. A read error
+// fails the copy: a caller must never be handed a truncated file as a whole
+// one, and a first read that fails sends nothing at all (#1030).
+func sendChunksToNode(r io.Reader, send func(part int, data []byte) (string, error)) (string, error) {
+	buf := make([]byte, nodeproto.MaxBrainFileChunk)
+	var there string
+	for part := 0; ; part++ {
+		n, rerr := r.Read(buf)
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return "", rerr
+		}
+		if n == 0 && part > 0 {
+			break
+		}
+		where, err := send(part, buf[:n])
+		if err != nil {
+			return "", err
+		}
+		there = where
 		if rerr != nil {
 			break
 		}

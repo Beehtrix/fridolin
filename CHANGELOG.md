@@ -144,6 +144,12 @@ for compatibility.
 
 ### Fixed
 
+- **A file copied to a node either arrives whole or not at all.** When the
+  read of a message attachment failed part-way on a session running on a
+  node, the node kept the bytes read so far and the brain was given that
+  path as if the copy had finished; a first read that failed sent an empty
+  file. A read error now fails the copy, so the brain is told the file
+  could not be copied instead of naming a truncated one.
 - **The Fridolin app signs in from a shared link, also after the session
   ended, and no longer shows the sign-in form again for a used link.**
   "Try again" on the offline page reloads the app, and opening the app
